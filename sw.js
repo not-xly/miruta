@@ -2,7 +2,7 @@
 // Estrategia "red primero": con conexión usa la versión nueva y la guarda;
 // sin conexión sirve la última versión guardada.
 
-const CACHE_VERSION = 'miruta-v1';
+const CACHE_VERSION = 'miruta-v2';
 const APP_SHELL = [
   './',
   './index.html',

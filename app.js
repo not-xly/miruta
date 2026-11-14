@@ -10,6 +10,19 @@ const IDEA_TYPES = { turismo: 'Turismo', restauracion: 'Restauración', transpor
 const MONTHS_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const eurFormat = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
+// Gestos de las filas: deslizar a la izquierda para eliminar, asa (o pulsación prolongada) para ordenar
+const LONG_PRESS_MS = 350;       // pulsación prolongada para empezar a mover
+const MOVE_TOLERANCE = 10;       // px de movimiento que se interpretan como scroll
+const EDGE = 60;                 // px desde el borde de la pantalla que activan el autoscroll
+const SCROLL_STEP = 6;
+const SWIPE_REVEAL = 84;         // px que queda abierto el botón Eliminar
+const SWIPE_DELETE_RATIO = 0.55; // fracción del ancho a partir de la cual se elimina al soltar
+const REMOVE_MS = 360;           // duración de la animación de borrado (ver .item.removing)
+const GRIP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+  [[9, 6], [15, 6], [9, 12], [15, 12], [9, 18], [15, 18]]
+    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.6" fill="currentColor"/>`).join('') +
+  '</svg>';
+
 let db = loadDb();
 let current = null;              // viaje abierto
 let ideaFilter = 'todas';
@@ -38,7 +51,13 @@ const tripDays = (t) => { const diff = daysBetween(t.start, t.end); return diff 
 function loadDb() {
   try {
     const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    return data && Array.isArray(data.trips) ? data : { trips: [] };
+    if (!data || !Array.isArray(data.trips)) return { trips: [] };
+    // Los gastos se ordenaban solos por día; ahora el orden es manual y parte de ese
+    if (!data.manualOrder) {
+      data.trips.forEach((t) => (t.expenses || []).sort((a, b) => (parseFloat(a.day) || 0) - (parseFloat(b.day) || 0)));
+      data.manualOrder = true;
+    }
+    return data;
   } catch {
     return { trips: [] };
   }
@@ -216,6 +235,13 @@ $('#tripList').addEventListener('click', (e) => {
 });
 
 // ---------- Plantillas de visualización (una línea, sin inputs) ----------
+// Fila deslizable: detrás queda el botón rojo Eliminar; a la derecha, el asa para ordenar
+const itemHtml = (id, cls, inner) => `
+  <div class="item" data-id="${id}">
+    <button type="button" class="swipe-delete" tabindex="-1"><span>Eliminar</span></button>
+    <div class="row-view ${cls}">${inner}<span class="grip">${GRIP_ICON}</span></div>
+  </div>`;
+
 const dotButton = (ok) => `<button type="button" class="dot-btn" data-toggle aria-label="${ok ? 'OK' : 'Pendiente'}"><span class="dot${ok ? ' ok' : ''}"></span></button>`;
 
 const stayCalcText = (s) => {
@@ -248,13 +274,11 @@ const SECTIONS = {
     items: () => current.transports,
     blank: () => ({ date: '', from: '', to: '', cost: 0, ok: false }),
     required: [],
-    row: (t) => `
-      <div class="row-view" data-id="${t.id}">
+    row: (t) => itemHtml(t.id, '', `
         <span class="when">${fmtDayMonth(t.date)}</span>
         <span class="what">${esc(t.from) || '—'} - ${esc(t.to) || '—'}</span>
         <span class="cost">${t.cost ? eur(t.cost) : ''}</span>
-        ${dotButton(t.ok)}
-      </div>`,
+        ${dotButton(t.ok)}`),
     form: (d) => `
       <label>Día<input type="date" data-f="date" value="${esc(d.date)}"></label>
       <div class="row2">
@@ -272,12 +296,10 @@ const SECTIONS = {
     items: () => current.stays,
     blank: () => ({ checkin: '', checkout: '', location: '', total: 0, ok: false }),
     required: [],
-    row: (s) => `
-      <div class="row-view" data-id="${s.id}">
+    row: (s) => itemHtml(s.id, '', `
         <span class="when">${fmtDayMonth(s.checkin)} - ${fmtDayMonth(s.checkout)}</span>
         <span class="what">${esc(s.location) || '—'}</span>
-        ${dotButton(s.ok)}
-      </div>`,
+        ${dotButton(s.ok)}`),
     form: (d) => `
       <div id="calHost">${calendarHtml(d, d.id)}</div>
       <label>Ubicación<input type="text" data-f="location" placeholder="París" value="${esc(d.location)}"></label>
@@ -293,11 +315,9 @@ const SECTIONS = {
     items: () => current.todos,
     blank: () => ({ text: '', ok: false }),
     required: ['text'],
-    row: (x) => `
-      <div class="row-view wrap" data-id="${x.id}">
+    row: (x) => itemHtml(x.id, 'wrap', `
         ${dotButton(x.ok)}
-        <span class="what">${esc(x.text)}</span>
-      </div>`,
+        <span class="what">${esc(x.text)}</span>`),
     form: (d) => `
       <label>Qué hay que hacer<input type="text" data-f="text" placeholder="Reservar hotel en Múnich" value="${esc(d.text)}"></label>
       ${statePicker(d.ok, ['✓ Hecho', '● Pendiente'])}`,
@@ -307,15 +327,13 @@ const SECTIONS = {
     title: ['Nuevo gasto', 'Editar gasto'],
     list: '#listVida',
     empty: 'Sin gastos todavía. Pulsa + para añadir uno.',
-    items: () => [...current.expenses].sort((a, b) => a.day - b.day),
+    items: () => current.expenses,
     blank: () => ({ day: Math.max(1, ...current.expenses.map((x) => num(x.day))), amount: 0, category: '', note: '' }),
     required: [],
-    row: (x) => `
-      <div class="row-view roomy" data-id="${x.id}">
+    row: (x) => itemHtml(x.id, 'roomy', `
         <span class="when">Día ${x.day}</span>
         <span class="what">${esc(x.category) || 'Sin categoría'}${x.note ? ` · ${esc(x.note)}` : ''}</span>
-        <span class="cost">${eur(x.amount)}</span>
-      </div>`,
+        <span class="cost">${eur(x.amount)}</span>`),
     form: (d) => `
       <div class="row2">
         <label>Día del viaje<input type="number" inputmode="numeric" min="1" step="1" data-f="day" value="${d.day}"></label>
@@ -333,20 +351,22 @@ const SECTIONS = {
     items: () => current.ideas.filter((i) => ideaFilter === 'todas' || i.type === ideaFilter),
     blank: () => ({ text: '', type: ideaFilter === 'todas' ? 'turismo' : ideaFilter }),
     required: ['text'],
-    row: (x) => `
-      <div class="row-view stacked" data-id="${x.id}">
-        <span class="what">${esc(x.text)}</span>
-        <span class="when">${IDEA_TYPES[x.type] || ''}</span>
-      </div>`,
+    row: (x) => itemHtml(x.id, 'stacked', `
+        <span class="stack">
+          <span class="what">${esc(x.text)}</span>
+          <span class="when">${IDEA_TYPES[x.type] || ''}</span>
+        </span>`),
+    // Tipo arriba y debajo un cuadro amplio para escribir textos largos
+    tall: true,
     form: (d) => `
-      <label>Idea<input type="text" data-f="text" placeholder="Museo de las Tortugas" value="${esc(d.text)}"></label>
-      <span class="field-label">Tipo</span>
-      ${chipPicker('type', Object.entries(IDEA_TYPES), d.type, 'chips-row')}`,
+      ${chipPicker('type', Object.entries(IDEA_TYPES), d.type, 'chips-row')}
+      <textarea class="idea-text" data-f="text" placeholder="Escribe la idea…" aria-label="Idea">${esc(d.text)}</textarea>`,
   },
 };
 
 function renderSection(key) {
   const cfg = SECTIONS[key];
+  if (openRow && $(cfg.list).contains(openRow)) openRow = null;
   const items = cfg.items();
   $(cfg.list).innerHTML = items.length
     ? items.map(cfg.row).join('')
@@ -444,7 +464,29 @@ function openSheet(key, item, isNew) {
   $('#sheetTitle').textContent = cfg.title[isNew ? 0 : 1];
   $('#sheetBody').innerHTML = cfg.form(sheet.draft);
   $('#sheetDelete').hidden = isNew;
+  $('#sheetDialog').classList.toggle('tall', !!cfg.tall);
   $('#sheetDialog').showModal();
+  const area = $('#sheetBody textarea');
+  if (area) {
+    fitTextarea();
+    if (isNew) area.focus();
+  }
+}
+
+// El cuadro de texto ocupa el alto que queda visible por encima del teclado
+function fitTextarea() {
+  const area = sheet && $('#sheetBody textarea');
+  if (!area) return;
+  const vv = window.visualViewport;
+  const visibleBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  const foot = $('#sheetForm .sheet-foot').offsetHeight + 28;
+  const height = visibleBottom - area.getBoundingClientRect().top - foot;
+  area.style.height = `${Math.round(Math.max(140, Math.min(height, window.innerHeight * 0.6)))}px`;
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', fitTextarea);
+  window.visualViewport.addEventListener('scroll', fitTextarea);
 }
 
 function closeSheet() {
@@ -527,6 +569,15 @@ $('#sheetDialog').addEventListener('close', () => { sheet = null; });
 // Tocar una fila abre su ventana; tocar el círculo cambia el estado sin abrirla.
 Object.entries(SECTIONS).forEach(([key, cfg]) => {
   $(cfg.list).addEventListener('click', (e) => {
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
+    if (openRow) {
+      if (e.target.closest('.swipe-delete') && openRow.contains(e.target)) removeItem(openRow);
+      else closeSwipe();
+      return;
+    }
     const row = e.target.closest('[data-id]');
     if (!row) return;
     const item = current[key].find((x) => x.id === row.dataset.id);
@@ -541,6 +592,248 @@ Object.entries(SECTIONS).forEach(([key, cfg]) => {
     openSheet(key, item, false);
   });
 });
+
+// ---------- Gestos: deslizar a la izquierda para eliminar; arrastrar el asa (o mantener
+// pulsada la fila) y mover arriba/abajo para ordenar ----------
+let touch = null;     // estado del gesto táctil en curso
+let openRow = null;   // fila con el botón Eliminar descubierto
+let suppressClick = false;
+
+const sectionOfList = (list) => Object.keys(SECTIONS).find((key) => $(SECTIONS[key].list) === list);
+
+Object.values(SECTIONS).forEach((cfg) => {
+  const list = $(cfg.list);
+  list.addEventListener('touchstart', onTouchStart, { passive: true });
+  list.addEventListener('touchmove', onTouchMove, { passive: false });
+  list.addEventListener('touchend', endTouch);
+  list.addEventListener('touchcancel', endTouch);
+});
+
+function onTouchStart(e) {
+  suppressClick = false;
+  if (e.touches.length !== 1) {
+    endTouch();
+    return;
+  }
+  const row = e.target.closest('.item');
+  if (openRow && row !== openRow) {
+    // Tocar fuera de la fila abierta solo la cierra
+    closeSwipe();
+    suppressClick = true;
+    return;
+  }
+  if (!row || row.classList.contains('removing')) return;
+  const t = e.touches[0];
+  const grip = row !== openRow && !!e.target.closest('.grip');
+  touch = {
+    row,
+    list: row.parentElement,
+    grip,
+    decided: false, // desde el asa: ya se sabe si el gesto es ordenar o eliminar
+    startX: t.clientX,
+    startY: t.clientY,
+    lastY: t.clientY,
+    dragging: false,
+    grabOffset: 0,
+    translate: 0,
+    frame: 0,
+    swiping: false,
+    swipeBase: row === openRow ? -SWIPE_REVEAL : 0,
+    swipeX: 0,
+    timer: row === openRow || grip ? 0 : setTimeout(startDrag, LONG_PRESS_MS),
+  };
+  if (grip) startDrag(); // el asa mueve la fila al instante, sin pulsación prolongada
+}
+
+// Un toque fuera de la fila abierta (en cualquier parte) la cierra
+document.addEventListener('touchstart', (e) => {
+  if (openRow && !openRow.parentElement.contains(e.target)) closeSwipe();
+}, { passive: true });
+
+function onTouchMove(e) {
+  if (!touch) return;
+  const t = e.touches[0];
+  touch.lastY = t.clientY;
+
+  if (touch.swiping) {
+    if (e.cancelable) e.preventDefault();
+    moveSwipe(t.clientX);
+    return;
+  }
+
+  const dx = t.clientX - touch.startX;
+  const dy = t.clientY - touch.startY;
+  const moved = Math.abs(dx) > MOVE_TOLERANCE || Math.abs(dy) > MOVE_TOLERANCE;
+  const leftwards = Math.abs(dx) > Math.abs(dy) && (dx < 0 || touch.swipeBase);
+
+  if (!touch.dragging) {
+    if (!moved) return;
+    clearTimeout(touch.timer);
+    // Movimiento antes de la pulsación prolongada: hacia la izquierda (o sobre la fila
+    // ya abierta) es deslizar para eliminar; cualquier otro es un scroll normal
+    if (leftwards) {
+      if (e.cancelable) e.preventDefault();
+      startSwipe(t.clientX);
+    } else {
+      touch = null;
+    }
+    return;
+  }
+
+  if (e.cancelable) e.preventDefault(); // evita que la página se desplace mientras arrastras
+  // Desde el asa también se puede deslizar a la izquierda para eliminar
+  if (touch.grip && !touch.decided && moved) {
+    touch.decided = true;
+    if (leftwards) {
+      cancelDrag();
+      startSwipe(t.clientX);
+      return;
+    }
+  }
+  moveDrag(t.clientY);
+}
+
+function startSwipe(x) {
+  touch.swiping = true;
+  touch.startX = x; // la fila empieza a moverse desde aquí, sin salto
+  touch.swipeX = touch.swipeBase;
+  suppressClick = true;
+  touch.row.classList.add('swiping');
+}
+
+function moveSwipe(x) {
+  const { row } = touch;
+  touch.swipeX = Math.max(-row.offsetWidth, Math.min(0, touch.swipeBase + x - touch.startX));
+  setSwipeOffset(row, touch.swipeX);
+}
+
+// Un deslizamiento corto deja abierto el botón Eliminar; uno largo elimina directamente
+function finishSwipe(cancelled) {
+  const { row, swipeX } = touch;
+  row.classList.remove('swiping');
+  if (!cancelled && swipeX < -row.offsetWidth * SWIPE_DELETE_RATIO) {
+    removeItem(row);
+  } else if (swipeX < -SWIPE_REVEAL / 2) {
+    setSwipeOffset(row, -SWIPE_REVEAL);
+    openRow = row;
+  } else {
+    closeSwipe(row);
+  }
+}
+
+function setSwipeOffset(row, x) {
+  const button = row.querySelector('.swipe-delete');
+  // Pasado el umbral de borrado, el texto salta al borde izquierdo para avisar
+  const full = x < -row.offsetWidth * SWIPE_DELETE_RATIO;
+  row.querySelector('.row-view').style.transform = x ? `translate3d(${x}px, 0, 0)` : '';
+  button.style.width = `${-x}px`;
+  button.firstChild.style.transform = full ? `translate3d(${x + SWIPE_REVEAL}px, 0, 0)` : '';
+}
+
+function closeSwipe(row = openRow) {
+  if (!row) return;
+  setSwipeOffset(row, 0);
+  if (openRow === row) openRow = null;
+}
+
+function removeItem(row) {
+  const key = sectionOfList(row.parentElement);
+  current[key] = current[key].filter((x) => x.id !== row.dataset.id);
+  save();
+  updateTotals();
+  if (openRow === row) openRow = null;
+
+  // La fila sale por la izquierda y después se pliega
+  row.style.height = `${row.getBoundingClientRect().height}px`;
+  row.classList.add('removing');
+  setSwipeOffset(row, -row.offsetWidth);
+  row.getBoundingClientRect(); // fija la altura de partida antes de animarla
+  row.style.height = '0';
+  setTimeout(() => {
+    if (current && row.isConnected) renderSection(key);
+  }, REMOVE_MS);
+}
+
+function startDrag() {
+  if (!touch) return;
+  touch.dragging = true;
+  suppressClick = true;
+  touch.grabOffset = touch.lastY - touch.row.getBoundingClientRect().top;
+  touch.row.classList.add('dragging');
+  autoScrollLoop();
+}
+
+function cancelDrag() {
+  cancelAnimationFrame(touch.frame);
+  touch.dragging = false;
+  touch.row.classList.remove('dragging');
+  touch.row.style.transform = '';
+}
+
+function moveDrag(y) {
+  const { row, list } = touch;
+  const top = y - touch.grabOffset;
+  const centre = top + row.offsetHeight / 2;
+
+  let prev;
+  let next;
+  while ((prev = row.previousElementSibling) && centre < midY(prev)) {
+    list.insertBefore(row, prev);
+  }
+  while ((next = row.nextElementSibling) && centre > midY(next)) {
+    list.insertBefore(row, next.nextElementSibling);
+  }
+
+  // Mantiene la fila bajo el dedo aunque haya cambiado su posición en el DOM
+  const natural = row.getBoundingClientRect().top - touch.translate;
+  touch.translate = top - natural;
+  row.style.transform = `translate3d(0, ${touch.translate}px, 0)`;
+}
+
+// Cerca del borde superior (bajo las pestañas) o inferior, la página se desplaza sola
+function autoScrollLoop() {
+  if (!touch || !touch.dragging) return;
+  const top = $('#tripView .head').getBoundingClientRect().bottom;
+  const y = touch.lastY;
+  let step = 0;
+  if (y < top + EDGE) step = -SCROLL_STEP;
+  else if (y > window.innerHeight - EDGE) step = SCROLL_STEP;
+
+  if (step) {
+    const before = window.scrollY;
+    window.scrollBy(0, step);
+    if (window.scrollY !== before) moveDrag(y);
+  }
+  touch.frame = requestAnimationFrame(autoScrollLoop);
+}
+
+function endTouch(e) {
+  if (!touch) return;
+  clearTimeout(touch.timer);
+  if (touch.dragging) finishDrag();
+  if (touch.swiping) finishSwipe(!e || e.type !== 'touchend');
+  touch = null;
+}
+
+// Las filas visibles ocupan sus mismas posiciones en la lista guardada;
+// así ordenar Ideas con un filtro activo no altera las ideas ocultas.
+function finishDrag() {
+  cancelAnimationFrame(touch.frame);
+  const key = sectionOfList(touch.list);
+  const ids = [...touch.list.querySelectorAll(':scope > .item')].map((row) => row.dataset.id);
+  const byId = new Map(current[key].map((x) => [x.id, x]));
+  const visibleIds = new Set(SECTIONS[key].items().map((x) => x.id));
+  const reordered = ids.map((id) => byId.get(id)).filter(Boolean);
+  let i = 0;
+  current[key] = current[key].map((x) => (visibleIds.has(x.id) ? reordered[i++] : x));
+  save();
+  renderSection(key);
+}
+
+function midY(node) {
+  const r = node.getBoundingClientRect();
+  return r.top + r.height / 2;
+}
 
 document.querySelectorAll('[data-new]').forEach((btn) => btn.addEventListener('click', () => {
   const key = btn.dataset.new;

@@ -250,25 +250,103 @@ h2 { margin: 0 0 4px; font-size: 18px; }
 /* Visualización: una línea por elemento, letra pequeña */
 .list {
   padding: 0 12px;
+  overflow: hidden;
   border-radius: 12px;
   background: var(--card);
 }
 
+/* Listas con filas deslizables: la fila ocupa todo el ancho y lleva su propio margen */
+.list:has(> .item) { padding: 0; }
+
 .list > .muted { margin: 0; padding: 12px 0; }
 
+.item {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+  /* El desplazamiento vertical sigue siendo del navegador; el horizontal es para deslizar */
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.list > .item:first-child { border-top: 0; }
+
+/* Capa delantera que se desliza; detrás queda el botón rojo Eliminar */
 .row-view {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 0;
-  border-top: 1px solid var(--line);
+  padding: 9px 0 9px 12px;
+  background: var(--card);
   font-size: 14px;
   cursor: pointer;
+  transition: transform 0.2s ease;
 }
 
-.list > .row-view:first-child { border-top: 0; }
+.row-view.roomy { padding-top: 12px; padding-bottom: 12px; }
 
-.row-view.roomy { padding: 12px 0; }
+/* Asa de arrastre a la derecha: touch-action evita el scroll mientras arrastras */
+.grip {
+  flex: none;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  margin: -9px 0;
+  color: var(--muted);
+  touch-action: none;
+}
+
+.row-view.roomy .grip { margin: -12px 0; }
+.row-view .dot-btn + .grip { margin-left: -8px; }
+
+.grip svg { width: 16px; height: 16px; }
+
+.swipe-delete {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--pend);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: width 0.2s ease;
+}
+
+/* El texto queda centrado en el hueco abierto (84 px) */
+.swipe-delete span { flex: 0 0 84px; text-align: center; transition: transform 0.15s ease; }
+
+.item.swiping .row-view,
+.item.swiping .swipe-delete { transition: none; }
+
+.item.removing { border-top-width: 0; transition: height 0.2s ease 0.15s; }
+
+.item.dragging {
+  z-index: 2;
+  overflow: visible;
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+
+.item.dragging .row-view { border-radius: 10px; }
 
 /* Texto que puede ocupar hasta dos líneas (Hacer) */
 .row-view.wrap .what {
@@ -286,7 +364,7 @@ h2 { margin: 0 0 4px; font-size: 18px; }
 .row-view .cost { flex: 0 0 auto; color: var(--muted); white-space: nowrap; }
 
 /* Idea: texto de hasta tres líneas y tipo debajo, pequeño y alineado a la izquierda */
-.row-view.stacked { flex-direction: column; align-items: flex-start; gap: 3px; }
+.row-view.stacked .stack { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .row-view.stacked .what {
   flex: none;
   width: 100%;
@@ -465,6 +543,19 @@ dialog.sheet {
 }
 
 .sheet-body { display: grid; gap: 8px; }
+
+/* Ventana de ideas: pegada arriba para que el cuadro de texto quede por encima del teclado */
+dialog.sheet.tall {
+  margin: 0 auto auto;
+  max-height: 100vh;
+  padding-top: calc(env(safe-area-inset-top) + 12px);
+  padding-bottom: 16px;
+  border-radius: 0 0 16px 16px;
+}
+
+dialog.sheet.tall .chips-row { margin-bottom: 2px; }
+
+textarea.idea-text { min-height: 0; height: 40vh; resize: none; }
 
 .sheet-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .sheet-foot .grow { flex: 1; }
