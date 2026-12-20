@@ -376,6 +376,15 @@ h2 { margin: 0 0 4px; font-size: 18px; }
 }
 .row-view.stacked .when { font-size: 11px; }
 
+/* Fila desplegada con un toque: se ve todo el texto, sin cortes */
+.item.expanded .row-view .what {
+  display: block;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+}
+
 .dot-btn { flex: 0 0 auto; padding: 6px; border: 0; background: none; line-height: 0; }
 .dot { display: block; width: 11px; height: 11px; border-radius: 50%; background: var(--pend); }
 .dot.ok { background: var(--ok); }

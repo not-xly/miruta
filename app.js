@@ -236,8 +236,9 @@ $('#tripList').addEventListener('click', (e) => {
 
 // ---------- Plantillas de visualización (una línea, sin inputs) ----------
 // Fila deslizable: detrás queda el botón rojo Eliminar; a la derecha, el asa para ordenar
+const expanded = new Set(); // ids de filas desplegadas con un toque (solo mientras la app está abierta)
 const itemHtml = (id, cls, inner) => `
-  <div class="item" data-id="${id}">
+  <div class="item${expanded.has(id) ? ' expanded' : ''}" data-id="${id}">
     <button type="button" class="swipe-delete" tabindex="-1"><span>Eliminar</span></button>
     <div class="row-view ${cls}">${inner}<span class="grip">${GRIP_ICON}</span></div>
   </div>`;
@@ -566,7 +567,19 @@ $('#sheetCancel').addEventListener('click', closeSheet);
 $('#sheetDialog').addEventListener('close', () => { sheet = null; });
 
 // ---------- Eventos de cada apartado ----------
-// Tocar una fila abre su ventana; tocar el círculo cambia el estado sin abrirla.
+// Un toque despliega (o pliega) el texto si no cabe; doble toque abre su ventana;
+// tocar el círculo cambia el estado sin abrirla.
+const DOUBLE_TAP_MS = 350;
+let lastTap = null;         // { id, time, wasExpanded } del último toque en una fila
+
+const isCut = (el) => !!el && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+
+function setExpanded(row, on) {
+  row.classList.toggle('expanded', on);
+  if (on) expanded.add(row.dataset.id);
+  else expanded.delete(row.dataset.id);
+}
+
 Object.entries(SECTIONS).forEach(([key, cfg]) => {
   $(cfg.list).addEventListener('click', (e) => {
     if (suppressClick) {
@@ -589,7 +602,16 @@ Object.entries(SECTIONS).forEach(([key, cfg]) => {
       updateTotals();
       return;
     }
-    openSheet(key, item, false);
+    const now = Date.now();
+    if (lastTap && lastTap.id === item.id && now - lastTap.time < DOUBLE_TAP_MS) {
+      setExpanded(row, lastTap.wasExpanded); // el primer toque no cuenta como desplegar
+      lastTap = null;
+      openSheet(key, item, false);
+      return;
+    }
+    const isOpen = row.classList.contains('expanded');
+    lastTap = { id: item.id, time: now, wasExpanded: isOpen };
+    if (isOpen || isCut(row.querySelector('.what'))) setExpanded(row, !isOpen);
   });
 });
 
